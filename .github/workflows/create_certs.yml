@@ -19,20 +19,17 @@ jobs:
     uses: ./.github/workflows/validate_secrets.yml
     secrets: inherit
 
-
   create_certs:
     name: Certificates
     needs: validate
-    runs-on: xcode-27
+    runs-on: macos-15
     outputs:
       new_certificate_needed: ${{ steps.set_output.outputs.new_certificate_needed }}
   
     steps:
-      # Checks-out the repo
       - name: Checkout Repo
         uses: actions/checkout@v5
       
-      # Patch Fastlane Match to not print tables
       - name: Patch Match Tables
         run: |
           TABLE_PRINTER_PATH=$(ruby -e 'puts Gem::Specification.find_by_name("fastlane").gem_dir')/match/lib/match/table_printer.rb
@@ -43,20 +40,16 @@ jobs:
             exit 1
           fi
 
-      # Install project dependencies
       - name: Install Project Dependencies
         run: bundle install
 
-      # Sync the GitHub runner clock with the Windows time server (workaround as suggested in https://github.com/actions/runner/issues/2996)
       - name: Sync clock
         run: sudo sntp -sS time.windows.com
       
-      # Create or update Distribution certificate and provisioning profiles
       - name: Check and create or update Distribution certificate and profiles if needed
         id: certs
         run: |
           echo "Running Fastlane certs lane..."
-          # Continue on errors without annotating an exit code; set_output fails the job if no renewal follows
           if bundle exec fastlane certs; then
             echo "certs_failed=false" >> $GITHUB_OUTPUT
           else
@@ -74,36 +67,32 @@ jobs:
           FORCE_NUKE_CERTS=$(echo "${{ vars.FORCE_NUKE_CERTS }}" | tr '[:upper:]' '[:lower:]')
           
           if [ -f "$CERT_STATUS_FILE" ]; then
-            CERT_STATUS=$(cat "$CERT_STATUS_FILE" | tr -d '\n' | tr -d '\r') # Read file content and strip newlines
+            CERT_STATUS=$(cat "$CERT_STATUS_FILE" | tr -d '\n' | tr -d '\r')
             echo "new_certificate_needed: $CERT_STATUS"
             echo "new_certificate_needed=$CERT_STATUS" >> $GITHUB_OUTPUT
           else
             echo "Certificate status file not found. Defaulting to false."
             echo "new_certificate_needed=false" >> $GITHUB_OUTPUT
           fi
-          # Check if ENABLE_NUKE_CERTS is not set to true when certs are valid
           if [ "$CERT_STATUS" != "true" ] && [ "$ENABLE_NUKE_CERTS" != "true" ]; then
             echo "::notice::🔔 Automated renewal of certificates is disabled because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."
           fi
-          # Check if ENABLE_NUKE_CERTS is not set to true when certs are not valid
           if [ "$CERT_STATUS" = "true" ] && [ "$ENABLE_NUKE_CERTS" != "true" ]; then
             echo "::error::❌ No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."
             exit 1
           fi
-          # Check if FORCE_NUKE_CERTS is set to true
           if [ "$FORCE_NUKE_CERTS" = "true" ]; then
             echo "::warning::‼️ Nuking of certificates was forced because the repository variable FORCE_NUKE_CERTS is set to 'true'."
           fi
-          # Fail if the certificate setup failed and no renewal will replace it
           if [ "${{ steps.certs.outputs.certs_failed }}" = "true" ] && [ "$CERT_STATUS" != "true" ] && [ "$FORCE_NUKE_CERTS" != "true" ]; then
             echo "::error::❌ Fastlane Match could not use the Distribution certificate in your Match-Secrets repository, and automated renewal will not run because another valid certificate exists. Delete https://github.com/${{ github.repository_owner }}/Match-Secrets and run action again: https://loopkit.github.io/loopdocs/browser/bb-errors/#delete-match-secrets"
             exit 1
           fi
-  # Nuke Certs if needed, and if the repository variable ENABLE_NUKE_CERTS is set to 'true', or if FORCE_NUKE_CERTS is set to 'true', which will always force certs to be nuked
+
   nuke_certs:
       name: Nuke certificates
       needs: [validate, create_certs]
-      runs-on: xcode-27
+      runs-on: macos-15
       if: ${{ (needs.create_certs.outputs.new_certificate_needed == 'true' && vars.ENABLE_NUKE_CERTS == 'true') || vars.FORCE_NUKE_CERTS == 'true' }}
       steps:
         - name: Output from step id 'check_certs'
@@ -117,11 +106,11 @@ jobs:
 
         - name: Run Fastlane nuke_certs
           run: |
-            set -e # Set error immediately after this step if error occurs
+            set -e
             bundle exec fastlane nuke_certs
         - name: Recreate Distribution certificate after nuking
           run: |
-            set -e # Set error immediately after this step if error occurs
+            set -e
             bundle exec fastlane certs
         - name: Add success annotations for nuke and certificate recreation
           if: ${{ success() }}
