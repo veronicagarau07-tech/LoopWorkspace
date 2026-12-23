@@ -162,7 +162,7 @@ jobs:
   build:
     name: Build
     needs: [check_certs, check_status]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     permissions:
       contents: write
     if:
